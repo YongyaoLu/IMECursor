@@ -1,6 +1,7 @@
 import Cocoa
 import Carbon
 import CoreGraphics
+import ServiceManagement
 
 // MARK: - 输入法管理
 
@@ -128,6 +129,39 @@ class IndicatorView: NSView {
     }
 }
 
+// MARK: - 菜单栏图标
+
+enum MenuBarIconRenderer {
+    static func make(isChinese: Bool) -> NSImage {
+        let color = isChinese
+            ? NSColor(red: 1.0, green: 0.27, blue: 0.23, alpha: 1.0)
+            : NSColor(red: 0.20, green: 0.84, blue: 0.29, alpha: 1.0)
+
+        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
+            let arrow = NSBezierPath()
+            arrow.move(to: NSPoint(x: 4.0, y: 18.0))
+            arrow.line(to: NSPoint(x: 4.0, y: 3.0))
+            arrow.line(to: NSPoint(x: 7.6, y: 7.6))
+            arrow.line(to: NSPoint(x: 10.2, y: 3.0))
+            arrow.line(to: NSPoint(x: 12.4, y: 4.1))
+            arrow.line(to: NSPoint(x: 9.8, y: 8.0))
+            arrow.line(to: NSPoint(x: 15.2, y: 8.0))
+            arrow.close()
+
+            color.setFill()
+            arrow.fill()
+
+            NSColor.white.withAlphaComponent(0.85).setStroke()
+            arrow.lineWidth = 0.9
+            arrow.lineJoinStyle = .round
+            arrow.stroke()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
 // MARK: - 主程序
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -154,25 +188,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusBar() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.isVisible = true
 
         if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "keyboard",
-                accessibilityDescription: "IMECursor"
-            )
-            button.image?.isTemplate = true
-            button.imagePosition = .imageLeading
-            button.title = "中"
-            button.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            button.title = ""
+            button.image = MenuBarIconRenderer.make(isChinese: false)
+            button.imagePosition = .imageOnly
             button.toolTip = "IMECursor - 输入法指示器"
         }
 
         let menu = NSMenu()
-        let toggleItem = NSMenuItem(title: "启用", action: #selector(toggleEnabled), keyEquivalent: "")
+        let toggleItem = NSMenuItem(title: "启用指示器", action: #selector(toggleEnabled), keyEquivalent: "")
         toggleItem.state = .on
         menu.addItem(toggleItem)
+
+        let launchItem = NSMenuItem(title: "开机自启", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        launchItem.tag = 200
+        menu.addItem(launchItem)
+        updateLaunchAtLoginState()
+
         menu.addItem(NSMenuItem.separator())
 
         let infoItem = NSMenuItem(title: "当前: 检测中...", action: nil, keyEquivalent: "")
@@ -182,6 +217,53 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    private func updateLaunchAtLoginState() {
+        guard let item = statusItem.menu?.item(withTag: 200) else { return }
+        item.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func toggleLaunchAtLogin(_ sender: NSMenuItem) {
+        let service = SMAppService.mainApp
+
+        if service.status == .enabled {
+            service.unregister { [weak self] error in
+                DispatchQueue.main.async {
+                    if let error = error {
+                        self?.showSettingsError("无法关闭开机自启", error: error)
+                    }
+                    self?.updateLaunchAtLoginState()
+                }
+            }
+        } else {
+            do {
+                try service.register()
+                if service.status == .requiresApproval {
+                    showSettingsMessage("请在「系统设置 → 通用 → 登录项与扩展」中允许 IMECursor。")
+                }
+            } catch {
+                showSettingsError("无法开启开机自启", error: error)
+            }
+            updateLaunchAtLoginState()
+        }
+    }
+
+    private func showSettingsError(_ message: String, error: Error) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = error.localizedDescription
+        alert.alertStyle = .warning
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func showSettingsMessage(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "需要系统授权"
+        alert.informativeText = message
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func startListening() {
@@ -206,7 +288,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print("[IMECursor] 输入法: \(sourceName) (\(sourceID)) → \(isChinese ? "中文🔴" : "英文🟢")")
 
         DispatchQueue.main.async {
-            self.statusItem.button?.title = isChinese ? "中" : "EN"
+            self.statusItem.button?.image = MenuBarIconRenderer.make(isChinese: isChinese)
+            self.statusItem.button?.toolTip = "IMECursor - 当前：\(sourceName)"
+            self.statusItem.button?.setAccessibilityLabel("IMECursor，当前输入法：\(sourceName)")
             if let infoItem = self.statusItem.menu?.item(withTag: 100) {
                 infoItem.title = "当前: \(sourceName)"
             }

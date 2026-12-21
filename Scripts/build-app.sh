@@ -38,6 +38,7 @@ rm -rf "$APP_DIR"
 mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$BUILD_DIR/IMECursor" "$CONTENTS_DIR/MacOS/IMECursor"
 chmod +x "$CONTENTS_DIR/MacOS/IMECursor"
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$CONTENTS_DIR/Resources/AppIcon.icns"
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,6 +51,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>IMECursor</string>
     <key>CFBundleExecutable</key>
     <string>IMECursor</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.github.yongyaolu.imecursor</string>
     <key>CFBundleInfoDictionaryVersion</key>

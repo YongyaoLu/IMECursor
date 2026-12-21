@@ -43,11 +43,17 @@ class InputSourceManager {
 final class AppSettings {
     static let shared = AppSettings()
 
-    static let defaultChineseColor = NSColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 0.9)
-    static let defaultEnglishColor = NSColor(red: 0.2, green: 0.78, blue: 0.35, alpha: 0.9)
+    static let defaultChineseColor = NSColor(red: 255/255, green: 69/255, blue: 58/255, alpha: 0.9)
+    static let defaultEnglishColor = NSColor(red: 50/255, green: 215/255, blue: 75/255, alpha: 0.9)
+
+    enum IndicatorMode: String {
+        case color
+        case text
+    }
 
     private enum Keys {
         static let hideWhileTyping = "indicator.hideWhileTyping"
+        static let indicatorMode = "indicator.mode"
         static let indicatorSize = "indicator.size"
         static let chineseColor = "indicator.chineseColor"
         static let englishColor = "indicator.englishColor"
@@ -62,9 +68,17 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: Keys.hideWhileTyping) }
     }
 
+    var indicatorMode: IndicatorMode {
+        get {
+            guard let rawValue = defaults.string(forKey: Keys.indicatorMode) else { return .color }
+            return IndicatorMode(rawValue: rawValue) ?? .color
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.indicatorMode) }
+    }
+
     var indicatorSize: CGFloat {
         get {
-            let value = defaults.object(forKey: Keys.indicatorSize) as? Double ?? 16
+            let value = defaults.object(forKey: Keys.indicatorSize) as? Double ?? 10
             return CGFloat(min(max(value, 8), 40))
         }
         set {
@@ -84,7 +98,8 @@ final class AppSettings {
 
     func resetIndicatorSettings() {
         hideWhileTyping = true
-        indicatorSize = 16
+        indicatorMode = .color
+        indicatorSize = 10
         chineseColor = Self.defaultChineseColor
         englishColor = Self.defaultEnglishColor
     }
@@ -103,7 +118,7 @@ final class AppSettings {
     }
 }
 
-// MARK: - 浮动色点指示器
+// MARK: - 浮动指示器
 
 class CursorIndicatorManager {
     private var indicatorWindow: NSWindow?
@@ -115,7 +130,7 @@ class CursorIndicatorManager {
     func start() {
         if indicatorWindow == nil { createIndicatorWindow() }
         if trackingTimer == nil { startTracking() }
-        refreshColor()
+        refreshView()
     }
 
     func stop() {
@@ -127,21 +142,32 @@ class CursorIndicatorManager {
 
     func updateColor(isChinese: Bool) {
         self.isChinese = isChinese
-        refreshColor()
+        refreshView()
     }
 
     func applySettings() {
         guard let window = indicatorWindow else { return }
-        let size = AppSettings.shared.indicatorSize
-        if window.frame.width != size || window.frame.height != size {
-            window.setContentSize(NSSize(width: size, height: size))
-            window.contentView?.frame = NSRect(x: 0, y: 0, width: size, height: size)
+        let size = contentSizeForCurrentMode()
+        if window.contentView?.frame.size != size {
+            window.setContentSize(size)
+            window.contentView?.frame = NSRect(origin: .zero, size: size)
         }
-        refreshColor()
+        refreshView()
     }
 
-    private func refreshColor() {
+    private func contentSizeForCurrentMode() -> NSSize {
+        let size = AppSettings.shared.indicatorSize
+        switch AppSettings.shared.indicatorMode {
+        case .color:
+            return NSSize(width: size, height: size)
+        case .text:
+            return NSSize(width: max(30, size * 2.8), height: max(20, size * 1.8))
+        }
+    }
+
+    private func refreshView() {
         guard let contentView = indicatorWindow?.contentView as? IndicatorView else { return }
+        contentView.isChinese = isChinese
         contentView.indicatorColor = isChinese
             ? AppSettings.shared.chineseColor
             : AppSettings.shared.englishColor
@@ -149,9 +175,9 @@ class CursorIndicatorManager {
     }
 
     private func createIndicatorWindow() {
-        let size = AppSettings.shared.indicatorSize
+        let size = contentSizeForCurrentMode()
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: size, height: size),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: true
@@ -162,7 +188,7 @@ class CursorIndicatorManager {
         window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .stationary]
 
-        let view = IndicatorView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        let view = IndicatorView(frame: NSRect(origin: .zero, size: size))
         window.contentView = view
         indicatorWindow = window
     }
@@ -171,7 +197,6 @@ class CursorIndicatorManager {
         trackingTimer = Timer.scheduledTimer(withTimeInterval: 1.0/60.0, repeats: true) { [weak self] _ in
             guard let self = self, let window = self.indicatorWindow else { return }
 
-            // 可选择让指示器跟随系统鼠标指针，在输入时隐藏。
             let lastKeyDown = CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState,
                 eventType: .keyDown
@@ -188,27 +213,66 @@ class CursorIndicatorManager {
             }
 
             let loc = NSEvent.mouseLocation
-            let offset = AppSettings.shared.indicatorSize
-            window.setFrameOrigin(NSPoint(x: loc.x + 12, y: loc.y - offset - 8))
+            window.setFrameOrigin(NSPoint(
+                x: loc.x + 12,
+                y: loc.y - window.frame.height - 8
+            ))
             if !window.isVisible { window.orderFront(nil) }
         }
     }
 }
 
 class IndicatorView: NSView {
+    var isChinese = false {
+        didSet { needsDisplay = true }
+    }
+
     var indicatorColor: NSColor = AppSettings.defaultEnglishColor {
         didSet { needsDisplay = true }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let inset = max(1.5, bounds.width * 0.12)
+
+        switch AppSettings.shared.indicatorMode {
+        case .color:
+            drawColorIndicator()
+        case .text:
+            drawTextIndicator()
+        }
+    }
+
+    private func drawColorIndicator() {
+        let inset = max(0.8, bounds.width * 0.08)
         let path = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
         indicatorColor.setFill()
         path.fill()
         NSColor.white.withAlphaComponent(0.8).setStroke()
-        path.lineWidth = max(1.0, bounds.width * 0.075)
+        path.lineWidth = max(0.8, bounds.width * 0.065)
         path.stroke()
+    }
+
+    private func drawTextIndicator() {
+        let text = (isChinese ? "中" : "EN") as NSString
+        let fontSize = max(10, AppSettings.shared.indicatorSize * 1.2)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+            .foregroundColor: indicatorColor,
+            .strokeColor: NSColor.white.withAlphaComponent(0.9),
+            .strokeWidth: -1.5,
+            .shadow: shadow,
+        ]
+        let textSize = text.size(withAttributes: attributes)
+        let origin = NSPoint(
+            x: (bounds.width - textSize.width) / 2,
+            y: (bounds.height - textSize.height) / 2
+        )
+        text.draw(at: origin, withAttributes: attributes)
     }
 }
 
@@ -248,18 +312,64 @@ enum MenuBarIconRenderer {
 
 // MARK: - 设置窗口
 
+final class ColorPresetButton: NSButton {
+    let presetColor: NSColor
+    let isChineseIndicator: Bool
+
+    init(color: NSColor, isChinese: Bool, frame: NSRect) {
+        self.presetColor = color
+        self.isChineseIndicator = isChinese
+        super.init(frame: frame)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if state == .on {
+            let outerPath = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
+            NSColor.labelColor.setStroke()
+            outerPath.lineWidth = 2
+            outerPath.stroke()
+        }
+
+        let colorPath = NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4))
+        presetColor.withAlphaComponent(1.0).setFill()
+        colorPath.fill()
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        colorPath.lineWidth = 1
+        colorPath.stroke()
+    }
+}
+
 final class SettingsWindowController: NSWindowController {
     var onSettingsChanged: (() -> Void)?
 
-    private let hideWhileTypingCheckbox = NSButton()
+    private static let colorPresets: [(name: String, color: NSColor)] = [
+        ("红色", NSColor(red: 255/255, green: 69/255, blue: 58/255, alpha: 0.9)),
+        ("橙色", NSColor(red: 255/255, green: 159/255, blue: 10/255, alpha: 0.9)),
+        ("黄色", NSColor(red: 255/255, green: 214/255, blue: 10/255, alpha: 0.9)),
+        ("绿色", NSColor(red: 50/255, green: 215/255, blue: 75/255, alpha: 0.9)),
+        ("蓝色", NSColor(red: 10/255, green: 132/255, blue: 255/255, alpha: 0.9)),
+        ("紫色", NSColor(red: 191/255, green: 90/255, blue: 242/255, alpha: 0.9)),
+    ]
+
+    private let indicatorModePopup = NSPopUpButton()
+    private let displayModePopup = NSPopUpButton()
     private let chineseColorWell = NSColorWell()
     private let englishColorWell = NSColorWell()
     private let sizeSlider = NSSlider()
     private let sizeValueLabel = NSTextField(labelWithString: "")
+    private var chinesePresetButtons: [ColorPresetButton] = []
+    private var englishPresetButtons: [ColorPresetButton] = []
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 275),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 390),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -284,27 +394,40 @@ final class SettingsWindowController: NSWindowController {
     private func setupUI() {
         guard let contentView = window?.contentView else { return }
 
-        hideWhileTypingCheckbox.setButtonType(.switch)
-        hideWhileTypingCheckbox.title = "输入文字时隐藏颜色指示器"
-        hideWhileTypingCheckbox.frame = NSRect(x: 24, y: 220, width: 340, height: 24)
-        hideWhileTypingCheckbox.target = self
-        hideWhileTypingCheckbox.action = #selector(hideWhileTypingChanged)
-        contentView.addSubview(hideWhileTypingCheckbox)
+        addLabel("指示器模式", y: 338, to: contentView)
+        indicatorModePopup.frame = NSRect(x: 140, y: 333, width: 180, height: 30)
+        indicatorModePopup.addItems(withTitles: ["颜色模式", "文字模式"])
+        indicatorModePopup.target = self
+        indicatorModePopup.action = #selector(indicatorModeChanged)
+        contentView.addSubview(indicatorModePopup)
 
-        addLabel("中文指示器颜色", y: 166, to: contentView)
-        chineseColorWell.frame = NSRect(x: 170, y: 163, width: 64, height: 28)
+        addLabel("显示方式", y: 288, to: contentView)
+        displayModePopup.frame = NSRect(x: 140, y: 283, width: 180, height: 30)
+        displayModePopup.addItems(withTitles: ["始终显示", "随鼠标显隐"])
+        displayModePopup.target = self
+        displayModePopup.action = #selector(displayModeChanged)
+        contentView.addSubview(displayModePopup)
+
+        addLabel("中文颜色", y: 228, to: contentView)
+        addColorPresets(isChinese: true, y: 223, to: contentView)
+        chineseColorWell.frame = NSRect(x: 340, y: 221, width: 56, height: 30)
+        chineseColorWell.toolTip = "自定义中文颜色"
         chineseColorWell.target = self
-        chineseColorWell.action = #selector(colorChanged)
+        chineseColorWell.action = #selector(chineseCustomColorChanged)
         contentView.addSubview(chineseColorWell)
+        addCustomLabel(y: 206, to: contentView)
 
-        addLabel("英文指示器颜色", y: 116, to: contentView)
-        englishColorWell.frame = NSRect(x: 170, y: 113, width: 64, height: 28)
+        addLabel("英文颜色", y: 173, to: contentView)
+        addColorPresets(isChinese: false, y: 168, to: contentView)
+        englishColorWell.frame = NSRect(x: 340, y: 166, width: 56, height: 30)
+        englishColorWell.toolTip = "自定义英文颜色"
         englishColorWell.target = self
-        englishColorWell.action = #selector(colorChanged)
+        englishColorWell.action = #selector(englishCustomColorChanged)
         contentView.addSubview(englishColorWell)
+        addCustomLabel(y: 151, to: contentView)
 
-        addLabel("指示器大小", y: 66, to: contentView)
-        sizeSlider.frame = NSRect(x: 170, y: 68, width: 145, height: 24)
+        addLabel("指示器大小", y: 108, to: contentView)
+        sizeSlider.frame = NSRect(x: 140, y: 110, width: 160, height: 24)
         sizeSlider.minValue = 8
         sizeSlider.maxValue = 40
         sizeSlider.isContinuous = true
@@ -312,7 +435,7 @@ final class SettingsWindowController: NSWindowController {
         sizeSlider.action = #selector(sizeChanged)
         contentView.addSubview(sizeSlider)
 
-        sizeValueLabel.frame = NSRect(x: 323, y: 66, width: 52, height: 24)
+        sizeValueLabel.frame = NSRect(x: 310, y: 108, width: 60, height: 24)
         sizeValueLabel.alignment = .right
         contentView.addSubview(sizeValueLabel)
 
@@ -321,33 +444,105 @@ final class SettingsWindowController: NSWindowController {
             target: self,
             action: #selector(resetSettings)
         )
-        resetButton.frame = NSRect(x: 20, y: 16, width: 120, height: 30)
+        resetButton.frame = NSRect(x: 20, y: 20, width: 120, height: 30)
         contentView.addSubview(resetButton)
     }
 
     private func addLabel(_ title: String, y: CGFloat, to view: NSView) {
         let label = NSTextField(labelWithString: title)
-        label.frame = NSRect(x: 24, y: y, width: 140, height: 24)
+        label.frame = NSRect(x: 20, y: y, width: 112, height: 24)
         view.addSubview(label)
+    }
+
+    private func addCustomLabel(y: CGFloat, to view: NSView) {
+        let label = NSTextField(labelWithString: "自定义")
+        label.frame = NSRect(x: 340, y: y, width: 56, height: 14)
+        label.alignment = .center
+        label.font = NSFont.systemFont(ofSize: 10)
+        label.textColor = .secondaryLabelColor
+        view.addSubview(label)
+    }
+
+    private func addColorPresets(isChinese: Bool, y: CGFloat, to view: NSView) {
+        for (index, preset) in Self.colorPresets.enumerated() {
+            let button = ColorPresetButton(
+                color: preset.color,
+                isChinese: isChinese,
+                frame: NSRect(x: 140 + CGFloat(index) * 32, y: y, width: 26, height: 26)
+            )
+            button.toolTip = preset.name
+            button.target = self
+            button.action = #selector(presetColorChanged(_:))
+            view.addSubview(button)
+            if isChinese {
+                chinesePresetButtons.append(button)
+            } else {
+                englishPresetButtons.append(button)
+            }
+        }
     }
 
     private func updateControls() {
         let settings = AppSettings.shared
-        hideWhileTypingCheckbox.state = settings.hideWhileTyping ? .on : .off
+        indicatorModePopup.selectItem(at: settings.indicatorMode == .color ? 0 : 1)
+        displayModePopup.selectItem(at: settings.hideWhileTyping ? 1 : 0)
         chineseColorWell.color = settings.chineseColor
         englishColorWell.color = settings.englishColor
         sizeSlider.doubleValue = Double(settings.indicatorSize)
         sizeValueLabel.stringValue = "\(Int(settings.indicatorSize)) px"
+        updatePresetSelection()
     }
 
-    @objc private func hideWhileTypingChanged() {
-        AppSettings.shared.hideWhileTyping = hideWhileTypingCheckbox.state == .on
+    private func updatePresetSelection() {
+        let settings = AppSettings.shared
+        for button in chinesePresetButtons {
+            button.state = colorsMatch(button.presetColor, settings.chineseColor) ? .on : .off
+            button.needsDisplay = true
+        }
+        for button in englishPresetButtons {
+            button.state = colorsMatch(button.presetColor, settings.englishColor) ? .on : .off
+            button.needsDisplay = true
+        }
+    }
+
+    private func colorsMatch(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
+        guard let lhs = lhs.usingColorSpace(.deviceRGB),
+              let rhs = rhs.usingColorSpace(.deviceRGB) else { return false }
+        return abs(lhs.redComponent - rhs.redComponent) < 0.01
+            && abs(lhs.greenComponent - rhs.greenComponent) < 0.01
+            && abs(lhs.blueComponent - rhs.blueComponent) < 0.01
+            && abs(lhs.alphaComponent - rhs.alphaComponent) < 0.01
+    }
+
+    @objc private func indicatorModeChanged() {
+        AppSettings.shared.indicatorMode = indicatorModePopup.indexOfSelectedItem == 0 ? .color : .text
         onSettingsChanged?()
     }
 
-    @objc private func colorChanged() {
+    @objc private func displayModeChanged() {
+        AppSettings.shared.hideWhileTyping = displayModePopup.indexOfSelectedItem == 1
+        onSettingsChanged?()
+    }
+
+    @objc private func presetColorChanged(_ sender: ColorPresetButton) {
+        if sender.isChineseIndicator {
+            AppSettings.shared.chineseColor = sender.presetColor
+        } else {
+            AppSettings.shared.englishColor = sender.presetColor
+        }
+        updateControls()
+        onSettingsChanged?()
+    }
+
+    @objc private func chineseCustomColorChanged() {
         AppSettings.shared.chineseColor = chineseColorWell.color
+        updatePresetSelection()
+        onSettingsChanged?()
+    }
+
+    @objc private func englishCustomColorChanged() {
         AppSettings.shared.englishColor = englishColorWell.color
+        updatePresetSelection()
         onSettingsChanged?()
     }
 

@@ -1,4 +1,5 @@
 .build/
 dist/
+Resources/AppIcon.iconset/
 *.zip
 .DS_Store

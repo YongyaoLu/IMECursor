@@ -13,13 +13,25 @@ macOS 输入法光标颜色指示器 — 根据当前输入法在鼠标光标旁
 
 ### 直接运行（推荐）
 
-从 [Releases](../../releases) 下载最新版本，解压后右键打开。
+1. 从 [Releases](https://github.com/YongyaoLu/IMECursor/releases) 下载 `IMECursor-app.zip`
+2. 解压得到 `IMECursor.app`，双击即可运行
+3. 如果提示无法打开，请右键应用 →「打开」
+4. 应用只显示菜单栏图标，不出现在 Dock 中
 
 ### 从源码编译
 
 ```bash
-git clone https://github.com/<your-username>/IMECursor.git
+git clone https://github.com/YongyaoLu/IMECursor.git
 cd IMECursor
+./Scripts/build-app.sh
+open dist/IMECursor.app
+```
+
+构建脚本会生成同时支持 Apple Silicon 和 Intel 的通用应用，并完成 ad-hoc 签名及 zip 打包。
+
+如果只需要命令行版本：
+
+```bash
 swift build -c release
 .build/release/IMECursor
 ```

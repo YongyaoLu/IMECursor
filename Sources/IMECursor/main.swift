@@ -87,6 +87,24 @@ class CursorIndicatorManager {
     private func startTracking() {
         trackingTimer = Timer.scheduledTimer(withTimeInterval: 1.0/60.0, repeats: true) { [weak self] _ in
             guard let self = self, let window = self.indicatorWindow else { return }
+
+            // macOS 在输入文字时会自动隐藏鼠标指针，指示器也跟随隐藏；
+            // 移动鼠标后，与系统指针一起恢复显示。
+            let lastKeyDown = CGEventSource.secondsSinceLastEventType(
+                .combinedSessionState,
+                eventType: .keyDown
+            )
+            let lastMouseMoved = CGEventSource.secondsSinceLastEventType(
+                .combinedSessionState,
+                eventType: .mouseMoved
+            )
+            let shouldHide = lastKeyDown < lastMouseMoved
+
+            if shouldHide {
+                if window.isVisible { window.orderOut(nil) }
+                return
+            }
+
             let loc = NSEvent.mouseLocation
             window.setFrameOrigin(NSPoint(x: loc.x + 12, y: loc.y - 24))
             if !window.isVisible { window.orderFront(nil) }
@@ -137,9 +155,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.isVisible = true
+
         if let button = statusItem.button {
+            button.image = NSImage(
+                systemSymbolName: "keyboard",
+                accessibilityDescription: "IMECursor"
+            )
+            button.image?.isTemplate = true
+            button.imagePosition = .imageLeading
             button.title = "中"
-            button.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+            button.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            button.toolTip = "IMECursor - 输入法指示器"
         }
 
         let menu = NSMenu()
